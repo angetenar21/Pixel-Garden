@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Pixel Garden — A shared pixel-art garden where anyone can plant a flower with a message for the world to see. Features Pokémon-style terrain with lakes, forests, and paths.">
+  <title>🌸 Pixel Garden — Plant a flower, leave a message</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="index.css">
+</head>
+<body>
+
+  <!-- ── Header ──────────────────────────────────────────────────── -->
+  <header id="header">
+    <div class="header-content">
+      <h1>🌸 Pixel Garden</h1>
+      <p class="subtitle">Plant a flower. Leave a message for the world.</p>
+      <div class="stats" id="stats">
+        <span id="stat-flowers">0</span> flowers planted
+        <span class="stats-divider">•</span>
+        <span id="stat-percent">0</span>% filled
+        <span class="stats-divider">•</span>
+        <span class="ws-status" id="ws-status">●</span>
+        <span id="ws-label">connecting</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- ── Controls Bar ────────────────────────────────────────────── -->
+  <div class="controls-bar" id="controls-bar">
+    <div class="controls-left">
+      <button class="btn-pixel" id="btn-zoom-in" title="Zoom In">＋</button>
+      <button class="btn-pixel" id="btn-zoom-out" title="Zoom Out">−</button>
+      <button class="btn-pixel" id="btn-reset-view" title="Reset View">⌂</button>
+      <button class="btn-pixel btn-random" id="btn-random" title="Random Flower">🎲</button>
+    </div>
+    <div class="controls-center">
+      <span class="coords" id="coords-display">( 0 , 0 )</span>
+      <span class="terrain-label" id="terrain-label">🟩 Grass</span>
+    </div>
+    <div class="controls-right">
+      <button class="btn-pixel btn-sidebar-toggle" id="btn-sidebar-toggle" title="Latest Flowers">📜</button>
+      <span class="hint">Click an empty cell to plant 🌱</span>
+    </div>
+  </div>
+
+  <!-- ── Main Layout ─────────────────────────────────────────────── -->
+  <div class="main-layout" id="main-layout">
+    <!-- Garden Grid Container -->
+    <main id="garden-wrapper">
+      <div id="garden-viewport">
+        <canvas id="garden-canvas"></canvas>
+      </div>
+      <!-- Rate limit overlay -->
+      <div class="cooldown-overlay" id="cooldown-overlay">
+        <span class="cooldown-text" id="cooldown-text">⏳ Wait 30s</span>
+      </div>
+    </main>
+
+    <!-- ── Latest Flowers Sidebar ──────────────────────────────── -->
+    <aside class="sidebar" id="sidebar">
+      <div class="sidebar-header">
+        <h3>🌸 Latest Flowers</h3>
+        <button class="btn-pixel btn-close" id="btn-sidebar-close">✕</button>
+      </div>
+      <div class="sidebar-list" id="sidebar-list">
+        <!-- Populated by JS -->
+      </div>
+    </aside>
+  </div>
+
+  <!-- ── Planting Modal ──────────────────────────────────────────── -->
+  <div class="modal-overlay" id="modal-overlay">
+    <div class="modal" id="plant-modal">
+      <div class="modal-header">
+        <h2>Plant a Flower</h2>
+        <span class="modal-coords" id="modal-coords">(0, 0)</span>
+      </div>
+
+      <div class="terrain-badge" id="modal-terrain-badge">
+        <span id="modal-terrain-icon">🟩</span>
+        <span id="modal-terrain-name">Grass</span>
+      </div>
+
+      <div class="flower-picker">
+        <p class="picker-label">Choose your plant:</p>
+        <div class="flower-options" id="flower-options">
+          <!-- Populated dynamically based on terrain -->
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label for="input-message">Your message:</label>
+        <textarea id="input-message" maxlength="140" rows="3" placeholder="Leave a little thought..."></textarea>
+        <span class="char-count"><span id="char-current">0</span>/140</span>
+      </div>
+
+      <div class="form-group">
+        <label for="input-author">Your name (optional):</label>
+        <input type="text" id="input-author" maxlength="50" placeholder="Anonymous">
+      </div>
+
+      <div class="modal-actions">
+        <button class="btn-pixel btn-cancel" id="btn-cancel">Cancel</button>
+        <button class="btn-pixel btn-plant" id="btn-plant">🌱 Plant!</button>
+      </div>
+
+      <div class="modal-error" id="modal-error"></div>
+    </div>
+  </div>
+
+  <!-- ── Flower Info Popup ───────────────────────────────────────── -->
+  <div class="flower-popup" id="flower-popup">
+    <div class="popup-flower-type" id="popup-type">🌸</div>
+    <div class="popup-message" id="popup-message">Hello world!</div>
+    <div class="popup-meta">
+      <span class="popup-author" id="popup-author">— Anonymous</span>
+      <span class="popup-country" id="popup-country"></span>
+    </div>
+    <div class="popup-time" id="popup-time">just now</div>
+  </div>
+
+  <!-- ── Not Plantable Toast ─────────────────────────────────────── -->
+  <div class="toast" id="toast">
+    <span id="toast-message">Can't plant here!</span>
+  </div>
+
+  <script src="terrain.js"></script>
+  <script src="plants.js"></script>
+  <script src="tiles.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
