@@ -10,13 +10,14 @@
   const { getGrowthEmoji, getPlantsForCategory } = window.PlantCatalog;
   const { TILE, drawTileAt, drawUsernameLabel } = window.TileRenderer;
 
-  // ── Config ──────────────────────────────────────────────────────────────
+  // ── Config ──────────────────────────────────────────────────────────────────
   const GRID_SIZE = 100;
   const CELL_SIZE = TILE;           // 32px per cell (from tile renderer)
-  const MIN_ZOOM = 0.2;
+  const MIN_ZOOM = 0.5;             // never zoom out so far the map disappears
   const MAX_ZOOM = 4;
   const ZOOM_STEP = 0.15;
   const GROWTH_TICK = 2000;
+  const WRAP_X = true;              // cylindrical map — horizontal wrapping
 
   // ── State ───────────────────────────────────────────────────────────────
   const flowers = new Map();
@@ -74,11 +75,12 @@
   let selectedFlower = '🌸';
   let plantingCategory = 'land';
 
-  // ── Canvas Setup ────────────────────────────────────────────────────────
-  const CANVAS_PX = GRID_SIZE * CELL_SIZE; // 100 * 32 = 3200
+  // ── Canvas Setup ──────────────────────────────────────────────────────────
+  const CANVAS_PX = GRID_SIZE * CELL_SIZE; // 100 * 32 = 3200 (one copy)
+  const CANVAS_W  = CANVAS_PX * 3;         // 3 copies wide for cylindrical wrap
 
   function initCanvas() {
-    canvas.width = CANVAS_PX;
+    canvas.width = CANVAS_W;
     canvas.height = CANVAS_PX;
     ctx.imageSmoothingEnabled = false;
     generateTerrain();
@@ -88,8 +90,28 @@
 
   function centerView() {
     const rect = wrapper.getBoundingClientRect();
+    // panX = screen-X position of center-copy's left edge; center it in viewport
     panX = (rect.width - CANVAS_PX * zoom) / 2;
     panY = (rect.height - CANVAS_PX * zoom) / 2;
+  }
+
+  // Clamp pan so the map never fully disappears vertically.
+  // Horizontal wrapping is handled separately (cylindrical).
+  function clampPan() {
+    const rect = wrapper.getBoundingClientRect();
+    const mapH = CANVAS_PX * zoom;
+    const margin = 60;
+    if (mapH >= rect.height) {
+      panY = Math.min(margin, Math.max(rect.height - mapH - margin, panY));
+    } else {
+      panY = (rect.height - mapH) / 2;
+    }
+    // Horizontal wrapping: panX = screen X of the center copy's left edge.
+    // Normalize to [0, mapW) so we always stay in the rendered 3-copy range.
+    if (WRAP_X) {
+      const mapW = CANVAS_PX * zoom;
+      panX = ((panX % mapW) + mapW) % mapW;
+    }
   }
 
   // ── Rendering ───────────────────────────────────────────────────────────
@@ -102,55 +124,79 @@
   }
 
   function render() {
-    viewport.style.transform = `translate(${panX}px, ${panY}px) scale(${zoom})`;
-    ctx.clearRect(0, 0, CANVAS_PX, CANVAS_PX);
+    clampPan();
+    ctx.clearRect(0, 0, CANVAS_W, CANVAS_PX);
     ctx.imageSmoothingEnabled = false;
 
     const rect = wrapper.getBoundingClientRect();
-    const vl = Math.max(0, Math.floor(-panX / (CELL_SIZE * zoom)));
-    const vt = Math.max(0, Math.floor(-panY / (CELL_SIZE * zoom)));
-    const vr = Math.min(GRID_SIZE, Math.ceil((rect.width - panX) / (CELL_SIZE * zoom)));
-    const vb = Math.min(GRID_SIZE, Math.ceil((rect.height - panY) / (CELL_SIZE * zoom)));
-
     const now = Date.now();
 
-    // ── Pass 1: Draw terrain tiles ──
-    for (let y = vt; y < vb; y++) {
-      for (let x = vl; x < vr; x++) {
-        const px = x * CELL_SIZE;
-        const py = y * CELL_SIZE;
-        const terrain = getTerrainAt(x, y);
+    // With cylindrical wrapping we draw the map potentially 3 times:
+    // left ghost, center, right ghost — so the seam is seamless.
+    // We use CSS transform on the viewport for the visible window.
+    // All three passes draw onto the same canvas with X offset applied.
+    const mapW = CANVAS_PX; // canvas world width (pre-zoom)
 
-        // Draw pixel-art tile
-        drawTileAt(ctx, terrain, x, y, px, py, now);
+    // Vertical visible range (canvas coords)
+    const vt = Math.max(0, Math.floor(-panY / (CELL_SIZE * zoom)));
+    const vb = Math.min(GRID_SIZE, Math.ceil((rect.height - panY) / (CELL_SIZE * zoom)));
+
+    // We iterate passes 0,1,2. Each represents one copy of the world:
+    //   Pass 0 → canvas pixel offset 0            (left ghost copy)
+    //   Pass 1 → canvas pixel offset CANVAS_PX     (center — the one shown by default)
+    //   Pass 2 → canvas pixel offset 2*CANVAS_PX   (right ghost copy)
+    const passes = WRAP_X ? [0, 1, 2] : [1];
+
+    for (const pass of passes) {
+      const xOffset = pass * mapW; // pixel offset on the canvas for this copy
+
+      // Compute where this copy lands on screen:
+      // screen_x = panX + (xOffset - CANVAS_PX) * zoom  (centre copy is at panX)
+      const copyScreenX = panX + (xOffset - CANVAS_PX) * zoom;
+      const vl = Math.max(0, Math.floor(-copyScreenX / (CELL_SIZE * zoom)));
+      const vr = Math.min(GRID_SIZE, Math.ceil((rect.width - copyScreenX) / (CELL_SIZE * zoom)));
+      if (vl >= vr) continue;
+
+      // ── Draw terrain ──
+      for (let y = vt; y < vb; y++) {
+        for (let x = vl; x < vr; x++) {
+          const wx = ((x % GRID_SIZE) + GRID_SIZE) % GRID_SIZE;
+          const px = x * CELL_SIZE + xOffset;
+          const py = y * CELL_SIZE;
+          const terrain = getTerrainAt(wx, y);
+          drawTileAt(ctx, terrain, wx, y, px, py, now);
+        }
       }
-    }
 
-    // ── Pass 2: Draw flowers + username labels (on top of terrain) ──
-    for (let y = vt; y < vb; y++) {
-      for (let x = vl; x < vr; x++) {
-        const px = x * CELL_SIZE;
-        const py = y * CELL_SIZE;
-        const key = `${x},${y}`;
-        const flower = flowers.get(key);
+      // ── Draw flowers + labels ──
+      for (let y = vt; y < vb; y++) {
+        for (let x = vl; x < vr; x++) {
+          const wx = ((x % GRID_SIZE) + GRID_SIZE) % GRID_SIZE;
+          const px = x * CELL_SIZE + xOffset;
+          const py = y * CELL_SIZE;
+          const key = `${wx},${y}`;
+          const flower = flowers.get(key);
 
-        if (flower) {
-          // Growth animation
-          const growEmoji = getGrowthEmoji(flower, now);
-          const displayEmoji = growEmoji || flower.type;
-
-          // Draw emoji
-          const fontSize = CELL_SIZE - 6;
-          ctx.font = `${fontSize}px serif`;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(displayEmoji, px + CELL_SIZE / 2, py + CELL_SIZE / 2 + 1);
-
-          // Draw username label below the flower
-          drawUsernameLabel(ctx, flower.author, px, py, CELL_SIZE);
+          if (flower) {
+            const growEmoji = getGrowthEmoji(flower, now);
+            const displayEmoji = growEmoji || flower.type;
+            const fontSize = CELL_SIZE - 6;
+            ctx.font = `${fontSize}px serif`;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(displayEmoji, px + CELL_SIZE / 2, py + CELL_SIZE / 2 + 1);
+            drawUsernameLabel(ctx, flower.author, px, py, CELL_SIZE);
+          }
         }
       }
     }
+
+    // Apply CSS transform.
+    // The canvas is 3× wide; the centre copy sits at canvas-x = CANVAS_PX.
+    // We position the canvas so canvas-x=CANVAS_PX maps to screen-x=panX.
+    // Therefore: transform translate = panX - CANVAS_PX*zoom
+    const cssX = panX - CANVAS_PX * zoom;
+    viewport.style.transform = `translate(${cssX}px, ${panY}px) scale(${zoom})`;
   }
 
   // Growth animation timer
@@ -170,24 +216,50 @@
     const dx = e.clientX - dragStartX;
     const dy = e.clientY - dragStartY;
     if (Math.abs(dx) > 3 || Math.abs(dy) > 3) dragMoved = true;
-    panX = dragStartPanX + dx;
+    panX = dragStartPanX + dx; // cylindrical: no horizontal clamp
     panY = dragStartPanY + dy;
     queueRender();
   });
 
   window.addEventListener('mouseup', () => { isDragging = false; });
 
+  // ── Smooth Zoom ──────────────────────────────────────────────────────────
+  // Instead of jumping on every wheel tick, we lerp toward a target zoom.
+  let targetZoom = zoom;
+  let zoomAnimating = false;
+  let zoomPivotX = 0, zoomPivotY = 0; // screen coords of zoom focal point
+
+  function animateZoom() {
+    const diff = targetZoom - zoom;
+    if (Math.abs(diff) < 0.001) {
+      zoom = targetZoom;
+      zoomAnimating = false;
+      queueRender();
+      return;
+    }
+    const oldZoom = zoom;
+    zoom += diff * 0.18; // lerp factor — feel free to tune between 0.1 (slow) and 0.3 (fast)
+    // Keep pivot point stationary
+    panX = zoomPivotX - (zoomPivotX - panX) * (zoom / oldZoom);
+    panY = zoomPivotY - (zoomPivotY - panY) * (zoom / oldZoom);
+    queueRender();
+    requestAnimationFrame(animateZoom);
+  }
+
   wrapper.addEventListener('wheel', (e) => {
     e.preventDefault();
     const rect = wrapper.getBoundingClientRect();
-    const mx = e.clientX - rect.left, my = e.clientY - rect.top;
-    const oldZoom = zoom;
-    zoom = e.deltaY < 0
-      ? Math.min(MAX_ZOOM, zoom * (1 + ZOOM_STEP))
-      : Math.max(MIN_ZOOM, zoom * (1 - ZOOM_STEP));
-    panX = mx - (mx - panX) * (zoom / oldZoom);
-    panY = my - (my - panY) * (zoom / oldZoom);
-    queueRender();
+    // Update pivot to wherever the mouse currently is
+    zoomPivotX = e.clientX - rect.left;
+    zoomPivotY = e.clientY - rect.top;
+
+    const factor = e.deltaY < 0 ? 1.12 : 0.89;
+    targetZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, targetZoom * factor));
+
+    if (!zoomAnimating) {
+      zoomAnimating = true;
+      requestAnimationFrame(animateZoom);
+    }
   }, { passive: false });
 
   // Touch support
@@ -235,23 +307,26 @@
 
   function zoomAt(factor) {
     const rect = wrapper.getBoundingClientRect();
-    const cx = rect.width / 2, cy = rect.height / 2;
-    const old = zoom;
-    zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom * factor));
-    panX = cx - (cx - panX) * (zoom / old);
-    panY = cy - (cy - panY) * (zoom / old);
-    queueRender();
+    zoomPivotX = rect.width / 2;
+    zoomPivotY = rect.height / 2;
+    targetZoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, targetZoom * factor));
+    if (!zoomAnimating) { zoomAnimating = true; requestAnimationFrame(animateZoom); }
   }
-  btnZoomIn.addEventListener('click', () => zoomAt(1.3));
+  btnZoomIn.addEventListener('click',  () => zoomAt(1.3));
   btnZoomOut.addEventListener('click', () => zoomAt(0.7));
-  btnResetView.addEventListener('click', () => { zoom = 0.6; centerView(); queueRender(); });
+  btnResetView.addEventListener('click', () => { zoom = 0.8; targetZoom = 0.8; centerView(); queueRender(); });
 
   // ── Cell Lookup ─────────────────────────────────────────────────────────
   function getCellFromClient(clientX, clientY) {
-    const rect = canvas.getBoundingClientRect();
-    const sx = canvas.width / rect.width, sy = canvas.height / rect.height;
-    const cx = (clientX - rect.left) * sx, cy = (clientY - rect.top) * sy;
-    return { x: Math.floor(cx / CELL_SIZE), y: Math.floor(cy / CELL_SIZE) };
+    // panX = screen-X of center copy's left edge
+    // rawX in world pixels (relative to center copy)
+    const wrapperRect = wrapper.getBoundingClientRect();
+    const rawX = (clientX - wrapperRect.left - panX) / zoom;
+    const rawY = (clientY - wrapperRect.top  - panY) / zoom;
+    // Wrap X into [0, GRID_SIZE)
+    const wx = ((Math.floor(rawX / CELL_SIZE) % GRID_SIZE) + GRID_SIZE) % GRID_SIZE;
+    const wy = Math.floor(rawY / CELL_SIZE);
+    return { x: wx, y: wy };
   }
 
   canvas.addEventListener('click', (e) => {

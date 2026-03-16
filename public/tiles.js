@@ -73,6 +73,30 @@
     return tileCache[key] || null;
   }
 
+  // ── Water animation cache ──────────────────────────────────────────────
+  // Water tiles are animated but we only need to redraw them every ~150ms.
+  // We bucket time into 150ms intervals and cache one offscreen canvas per
+  // water tile per bucket. This avoids creating a new canvas every frame.
+  const WATER_INTERVAL = 150; // ms between water redraws
+  const waterCache = {}; // key -> { bucket, canvas }
+
+  function getWaterTile(terrain, x, y, time) {
+    const bucket = Math.floor(time / WATER_INTERVAL);
+    const key = `w_${terrain}_${x}_${y}`;
+    const cached = waterCache[key];
+    if (cached && cached.bucket === bucket) return cached.canvas;
+
+    // Create or reuse the offscreen canvas
+    const c = (cached && cached.canvas) || document.createElement('canvas');
+    c.width = TILE;
+    c.height = TILE;
+    const g = c.getContext('2d');
+    g.imageSmoothingEnabled = false;
+    drawWaterTile(g, TILE, terrain === 0, x, y, bucket * WATER_INTERVAL);
+    waterCache[key] = { bucket, canvas: c };
+    return c;
+  }
+
   // ── Seeded random for consistent per-cell variation ────────────────────
   function cellRng(x, y, offset = 0) {
     let s = (x * 374761393 + y * 668265263 + offset) | 0;
@@ -379,13 +403,9 @@
       case 0: // DEEP_WATER
       case 1: // SHALLOW_WATER
         {
-          // Water is animated, draw directly
-          const tempCanvas = document.createElement('canvas');
-          tempCanvas.width = size;
-          tempCanvas.height = size;
-          const tempCtx = tempCanvas.getContext('2d');
-          drawWaterTile(tempCtx, size, terrain === 0, x, y, time);
-          ctx.drawImage(tempCanvas, px, py);
+          // Use bucketed cache — no new canvas created per frame
+          const tile = getWaterTile(terrain, x, y, time);
+          ctx.drawImage(tile, px, py);
         }
         break;
 
